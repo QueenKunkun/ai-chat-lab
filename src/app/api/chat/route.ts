@@ -10,24 +10,16 @@ if (proxyUrl) {
 }
 
 export async function POST(req: NextRequest) {
-  const { messages } = await req.json();
+  const body = await req.json();
 
   try {
     console.log('111')
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const res = await fetch("http://localhost:8000/chat/stream", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
       },
-      body: JSON.stringify({
-        model: "qwen/qwen3.8-27b",
-        messages: messages.map((m: { role: string; content: string }) => ({
-          role: m.role,
-          content: m.content,
-        })),
-        stream: true,
-      }),
+      body: JSON.stringify(body),
     });
     console.log('res', res.status, res.body);
 

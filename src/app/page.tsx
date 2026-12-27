@@ -14,6 +14,9 @@ export default function Home() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const [useRag, setUseRag] = useState(false);
+  const [useWeatherAgent, setUseWeatherAgent] = useState(false);
+  const [useGraphAgent, setUseGraphAgent] = useState(false);
 
 
   useEffect(() => {
@@ -41,15 +44,34 @@ export default function Home() {
     setMessages(newMessages);
     setInput("");
 
+    let initContent = '';
+    if (useRag) {
+      initContent = "思考中...";
+    } else if (useWeatherAgent) {
+      initContent = "正在调用工具...";
+    } else if (useGraphAgent) {
+      initContent = "Agent 启动中..."
+    }
+
     const aiId = crypto.randomUUID();
-    setMessages((prev) => [...prev, { id: aiId, role: "assistant", content: "" }]);
+    setMessages((prev) => [...prev, { id: aiId, role: "assistant", content: initContent }]);
 
     setIsStreaming(true);
 
-    const res = await fetch("/api/chat", {
+    let endpoint = "/api/chat";
+    if (useRag) {
+      endpoint = "/api/rag";
+    } else if (useWeatherAgent) {
+      endpoint = "/api/agent/weather";
+    } else if (useGraphAgent) {
+      endpoint = "/api/agent/graph/stream";
+    }
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: newMessages }),
+      body: JSON.stringify(
+        (useRag || useWeatherAgent || useGraphAgent) ? { question: text } : { messages: newMessages }
+      ),
     });
 
     if (!res.ok) {
@@ -64,11 +86,49 @@ export default function Home() {
       return;
     }
 
+    if (useRag) {
+      const data = await res.json();
+      setIsStreaming(false);
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === aiId
+            ? { ...msg, content: data.answer, sources: data.sources }
+            : msg
+        )
+      );
+      return;
+    }
+
+    if (useWeatherAgent) {
+      const data = await res.json();
+      setIsStreaming(false);
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === aiId
+            ? {
+              ...msg,
+              content: data.answer,
+              toolCall: data.tool_called
+                ? {
+                  name: data.tool_called,
+                  args: data.tool_args,
+                  result: data.tool_result,
+                }
+                : undefined,
+            }
+            : msg
+        )
+      );
+      return;
+    }
+
+
     if (!res.body) return;
     const reader = res.body.getReader();
     readerRef.current = reader;
     const decoder = new TextDecoder();
     let buffer = "";
+    let trace: string[] = [];
 
     while (true) {
       const { done, value } = await reader.read();
@@ -88,13 +148,24 @@ export default function Home() {
         try {
           const json = JSON.parse(data);
           const delta = json.choices?.[0]?.delta?.content;
-          if (delta) {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === aiId ? { ...msg, content: msg.content + delta } : msg
-              )
-            );
+          const node = json.node;
+          const msgs = json.update?.messages ?? [];
+
+          if (node === "call_model") {
+            const hasTool = msgs.some((m: any) => m.tool_calls?.length);
+            trace.push(hasTool ? "🤔 模型决定调用工具…" : "✍️ 模型生成回答…");
+          } else if (node === "tools") {
+            trace.push(`🔧 工具返回：${msgs.map((m: any) => m.content).join("；")}`);
           }
+
+          if (delta) {
+            trace.push(delta);
+          }
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === aiId ? { ...msg, content: trace.join("\n") } : msg
+            )
+          );
         } catch (err) {
           // 忽略解析失败的行
           console.log('err:', err)
@@ -118,6 +189,25 @@ export default function Home() {
               }`}
           >
             {msg.content}
+            {msg.role === "assistant" && msg.toolCall && (
+              <div className="mt-2 text-xs bg-gray-50 border rounded p-2">
+                <div className="font-mono text-gray-600">
+                  🔧 调用工具：{msg.toolCall.name}({JSON.stringify(msg.toolCall.args)})
+                </div>
+                <div className="text-gray-500 mt-1">
+                  返回：{msg.toolCall.result}
+                </div>
+              </div>
+            )}
+            {msg.role === "assistant" && msg.sources && (
+              <div className="mt-2 text-xs text-gray-500">
+                {msg.sources.map((s) => (
+                  <div key={s.id} className="border-l-2 border-gray-300 pl-2 mb-1">
+                    <span className="font-mono">{s.id}</span>：{s.content.slice(0, 60)}…
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ))}
         <div ref={bottomRef} />
@@ -130,6 +220,30 @@ export default function Home() {
           placeholder="输入消息…"
           className="flex-1 border rounded-lg px-4 py-2 outline-none focus:ring-2 focus:ring-blue-500"
         />
+        <label className="flex items-center gap-1 text-sm">
+          <input
+            type="checkbox"
+            checked={useRag}
+            onChange={(e) => setUseRag(e.target.checked)}
+          />
+          RAG 模式
+        </label>
+        <label className="flex items-center gap-1 text-sm">
+          <input
+            type="checkbox"
+            checked={useWeatherAgent}
+            onChange={(e) => setUseWeatherAgent(e.target.checked)}
+          />
+          天气 Agent
+        </label>
+        <label className="flex items-center gap-1 text-sm">
+          <input
+            type="checkbox"
+            checked={useGraphAgent}
+            onChange={(e) => setUseGraphAgent(e.target.checked)}
+          />
+          Agent 流式
+        </label>
         {isStreaming ? (
           <button
             type="button"

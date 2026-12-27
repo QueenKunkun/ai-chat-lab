@@ -20,3 +20,13 @@
 
 ## 在线演示
 https://你的项目.vercel.app
+
+## 架构说明
+
+本项目是 AI 应用的前端层，后端对接 `ai-agent-lab`（FastAPI + LangGraph）：
+
+- `/api/chat` → 流式对话
+- `/api/rag` → RAG 文档问答，展示引用来源
+- `/api/agent/weather` → 单次工具调用，展示工具卡片
+- `/api/agent/graph/stream` → LangGraph 节点级流式，展示执行轨迹
+
